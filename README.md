@@ -12,8 +12,4 @@
 
 **The AI step.** A model reads the sentence the user typed and pulls out the portfolio, the asset type and the start date. Those values go into the SQL query as parameters with `?`. The product needs this step because a club member does not know the IDs or column names in the database. They just want to ask a question in normal words.
 
-## How to use it
 
-1. Open this folder in a terminal.
-2. `uv sync`
-3. `uv run marimo run <your-notebook>.py`, with the path to your notebook in place of `<your-notebook>.py`, angle brackets included.
