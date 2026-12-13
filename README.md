@@ -107,13 +107,13 @@ The product needs this step because a club member does not know the column names
 
 ## The verification question
 
-**What I got.** The first version of `read_question` used a `max_tokens` of 100. I tested it with four sentences. Three of them worked. The sentence "what stocks does portfolio 7 hold from January" came back as None.
+**What I got.** My coding agent wrote the first version of `read_question` with a `max_tokens` of 100 and ran four test sentences. Three of them worked. The sentence "what stocks does portfolio 7 hold from January" came back as None.
 
-**How I knew.** None only told me that something failed. So I sent the same request one more time and looked at the raw reply. The status was 200, but the content was empty and the finish reason was "length". The reply also showed that 91 of the 100 tokens were used for reasoning. So the model thinks before it answers, and the answer was cut off before the JSON.
+**How I knew.** I did not accept that version. None only says that something failed, so I had the agent send the same request again and look at the raw reply. The finish reason was "length" and 91 of the 100 tokens went to reasoning. So the model thinks before it answers, and the answer was cut off before the JSON.
 
-**What I changed.** I set `max_tokens` to 500. The same sentence then gave portfolio 7, stock and 2026-01-01.
+**What I changed.** The limit was changed to 500. The same sentence then gave portfolio 7, stock and 2026-01-01.
 
-The change is at [these lines](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L156-L158) and it is part of commit [2ceb8af](https://github.com/youssefniazimostafa/club-portfolio-tracker/commit/2ceb8af). I found the problem while testing, before that commit, so the history only shows the version with 500.
+The change is at [these lines](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L156-L158) and it is part of commit [2ceb8af](https://github.com/youssefniazimostafa/club-portfolio-tracker/commit/2ceb8af). The problem was found while testing, before that commit, so the history only shows the version with 500.
 
 ## Going further
 

@@ -107,7 +107,7 @@ def _(duckdb, mo):
 
         _con.sql(f"INSERT INTO prices SELECT * FROM read_parquet('{data / 'prices.parquet'}')")
 
-        # The trades were generated around made-up prices, so I move them onto the real prices.
+        # The trades were generated around made up prices, so I move them onto the real prices.
         # Each trade gets the real close of its asset on the trade date. If there is no price
         # on that date (a weekend or a market holiday), it gets the most recent close before it.
         _con.sql("""

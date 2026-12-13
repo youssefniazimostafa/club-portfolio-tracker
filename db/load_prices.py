@@ -1,6 +1,6 @@
 # Downloads real daily closing prices from Yahoo Finance for every asset
 # in the database and saves them to db/data/prices.parquet.
-# Run with: uv run python db/load_prices.py
+# I run it with uv run python db/load_prices.py
 
 import os
 
@@ -44,7 +44,7 @@ def download_closes(asset_id, symbol):
     # auto_adjust=False keeps the real closing price in the "Close" column.
     data = yf.Ticker(symbol).history(start=START, end=DAY_AFTER_END, auto_adjust=False)
     rows = []
-    # iterrows() gives one day at a time: the date and that day's numbers.
+    # iterrows() gives one day at a time, with the date and the numbers of that day.
     for day, numbers in data.iterrows():
         price_date = day.date()
         close = float(numbers["Close"])
