@@ -386,19 +386,25 @@ def _(alt, asset_type, get_holdings, get_money_put_in, get_value_over_time, mo, 
     if len(holdings) == 0:
         results = mo.md("This portfolio has no holdings for this choice.")
     else:
-        # Add up the totals from the holdings table. Find the assets with negative units held too.
-        total_value = 0
-        total_gain = 0
+        # Find the assets with negative units held.
         negative_assets = []
         for _row in holdings.iter_rows(named=True):
-            total_value = total_value + _row["units_held"] * _row["current_price"]
-            total_gain = total_gain + _row["gain_loss"]
             if _row["units_held"] < 0:
                 negative_assets.append(_row["asset_name"])
 
+        # The totals come from the last row of the two chart lines, so they match the chart.
+        last_date = value_over_time["price_date"][-1]
+        total_value = value_over_time["total_value"][-1]
+        total_money = money_put_in["money_put_in"][-1]
+        overall_gain = total_value - total_money
+
         # The format ,.2f writes a number with commas and two decimals.
-        totals_line = mo.md("What the portfolio holds is worth " + format(total_value, ",.2f") + " dollars. "
-                            "The total gain or loss on these holdings is " + format(total_gain, ",.2f") + " dollars.")
+        totals_line = mo.md("On " + str(last_date) + " the portfolio is worth " + format(total_value, ",.2f") + " dollars. "
+                            "The money put in is " + format(total_money, ",.2f") + " dollars. "
+                            "The overall gain or loss is " + format(overall_gain, ",.2f") + " dollars.")
+
+        table_note = mo.md("The Gain or loss column only looks at what the portfolio still holds. "
+                           "Its total can differ from the overall gain or loss, which also counts what was sold.")
 
         # Give the columns names a club member can read.
         table = holdings.rename({
@@ -451,7 +457,7 @@ def _(alt, asset_type, get_holdings, get_money_put_in, get_value_over_time, mo, 
         chart_note = mo.md("How to read the chart. A jump in both lines at the same time is a new purchase. "
                            "The gap between the two lines is what the portfolio gained or lost.")
 
-        parts = [totals_line, table_view]
+        parts = [totals_line, table_view, table_note]
 
         if len(negative_assets) > 0:
             warning = ("Warning. This portfolio shows negative units of " + " and ".join(negative_assets)
