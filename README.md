@@ -55,7 +55,7 @@ The first thing he typed was "How did portfolio 1 do". He also clicked "Choose b
 
 **What I changed after.** I added a ranking of all portfolios. A question that names no portfolio now shows every portfolio ranked by its overall gain or loss. "Choose by hand" has a new first option "All portfolios" that shows the same table. The query is in [this cell](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L113-L138).
 
-I tested his question "what is the best performing portfolio" again. The model found no portfolio, so the page now shows the ranking. Portfolio 16 is first, with an overall gain of 11,510.72 dollars. His other question, "whats the best performing portfolio ytd", did not work in my test. The model call failed, so the page said that the AI step is not working. I have not found out why.
+I tested his question "what is the best performing portfolio" again. The model found no portfolio, so the page now shows the ranking. Portfolio 16 is first, with an overall gain of 11,510.72 dollars. His other question, "whats the best performing portfolio ytd", failed in my first test, and the page said that the AI step is not working. I looked at the raw reply. The finish reason was "length" and 405 of the 500 tokens went to reasoning, so the answer was cut off again. I changed `max_tokens` to 1000. The model now finds no portfolio in that question, so the page shows the ranking for it too.
 
 I also made three small changes. The example question is now "how did portfolio 7 do in stocks since January?", because the old example was the portfolio with the planted mistakes. The warning for negative units now says "more of it" when it names one asset. The words "No selection" no longer show under the table.
 
@@ -144,5 +144,5 @@ The change is at [these lines](https://github.com/youssefniazimostafa/club-portf
 - A question with no portfolio now shows the ranking, but the page still cannot answer a question about a sector.
 - The ranking is in dollars and not in percent, so a bigger portfolio can rank higher.
 - The ranking covers the whole period of the data and does not use a date from the question.
-- The question "whats the best performing portfolio ytd" failed in my test, and I have not found out why.
+- A question that makes the model think for more than 1000 tokens would still be cut off.
 - The prices stop on 2026-10-30. The page does not download new ones.

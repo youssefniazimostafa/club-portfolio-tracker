@@ -182,8 +182,8 @@ def _(con, json, os, requests):
                     ],
                     "temperature": 0,
                     # The model thinks before it answers and the thinking counts as tokens.
-                    # With 100 the answer was sometimes cut off, so I use 500.
-                    "max_tokens": 500,
+                    # With 100 and later with 500 the answer was sometimes cut off, so I use 1000.
+                    "max_tokens": 1000,
                 },
                 timeout=20,
             )
