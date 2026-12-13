@@ -9,9 +9,15 @@ def _():
     import marimo as mo
     import duckdb
     import altair as alt
+    import json
+    import os
+    import requests
     from datetime import date
+    from dotenv import load_dotenv
 
-    return alt, date, duckdb, mo
+    # Read the .env file so my API key is in os.environ. On Render the key comes from the settings.
+    load_dotenv()
+    return alt, date, duckdb, json, mo, os, requests
 
 
 @app.cell
@@ -79,11 +85,116 @@ def _(con):
 
 
 @app.cell
+def _(con, json, os, requests):
+    def build_instructions():
+        # The instructions for the model. They include the list of portfolios from the database.
+        portfolio_lines = ""
+        for portfolio in con.execute("SELECT portfolio_id, name FROM portfolios ORDER BY portfolio_id").fetchall():
+            portfolio_lines = portfolio_lines + str(portfolio[0]) + " " + portfolio[1] + "\n"
+
+        return (
+            "You read a question about a portfolio of the Babson Investment Club.\n"
+            "Pull out the portfolio, the asset type and the start date from the sentence.\n"
+            "Answer with JSON only, with the three keys portfolio_id, asset_type and start_date.\n"
+            'An example answer is {"portfolio_id": 13, "asset_type": "crypto", "start_date": "2026-09-01"}\n'
+            "\n"
+            "These are the portfolios, with the id first and then the name.\n"
+            + portfolio_lines
+            + "\n"
+            "portfolio_id is the id number of the portfolio the sentence names, by number or by name. "
+            "Use null when the sentence does not name a portfolio.\n"
+            "asset_type must be stock, etf, crypto or all. Use all when the sentence does not say.\n"
+            "start_date is a date written as YYYY-MM-DD. The data runs from 2025-10-31 to 2026-10-30. "
+            "A month with no year means the one inside that range, so September means 2026-09-01. "
+            "Use 2025-10-31 when the sentence gives no date."
+        )
+
+    def read_question(question):
+        # Sends the question to the model and returns a dict with portfolio_id, asset_type and start_date.
+        # Returns None if the request fails or the answer is not valid JSON.
+        key = os.environ.get("OPENROUTER_API_KEY", "")
+        if key == "":
+            return None
+
+        try:
+            response = requests.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={"Authorization": "Bearer " + key},
+                json={
+                    "model": "deepseek/deepseek-v4.1-flash-1017",
+                    "messages": [
+                        {"role": "system", "content": build_instructions()},
+                        {"role": "user", "content": question},
+                    ],
+                    "temperature": 0,
+                    # The model thinks before it answers and the thinking counts as tokens.
+                    # With 100 the answer was sometimes cut off, so I use 500.
+                    "max_tokens": 500,
+                },
+                timeout=20,
+            )
+            if response.status_code != 200:
+                return None
+            reply = response.json()["choices"][0]["message"]["content"]
+            # Keep only the part from the first { to the last }, in case the model adds words around the JSON.
+            answer = json.loads(reply[reply.find("{"):reply.rfind("}") + 1])
+        except Exception:
+            return None
+
+        # The JSON must be a dict. A list or a number is not a usable answer.
+        if not isinstance(answer, dict):
+            return None
+
+        return {
+            "portfolio_id": answer.get("portfolio_id"),
+            "asset_type": answer.get("asset_type"),
+            "start_date": answer.get("start_date"),
+        }
+
+    return (read_question,)
+
+
+@app.cell
+def _(con, date):
+    def check_values(values):
+        # Makes the model's answer safe before it reaches the SQL.
+
+        # The portfolio id must be a whole number that exists in the portfolios table. If not it becomes None.
+        try:
+            portfolio_id = int(values["portfolio_id"])
+        except Exception:
+            portfolio_id = None
+        if portfolio_id is not None:
+            found = con.execute("SELECT COUNT(*) FROM portfolios WHERE portfolio_id = ?", [portfolio_id]).fetchone()[0]
+            if found == 0:
+                portfolio_id = None
+
+        # The asset type must be one of the four allowed words. If not it becomes all.
+        asset_type = values["asset_type"]
+        if asset_type not in ["stock", "etf", "crypto", "all"]:
+            asset_type = "all"
+
+        # The start date must be a real date inside the data. If not it becomes the first day.
+        first_day = date(2025, 10, 31)
+        last_day = date(2026, 10, 30)
+        try:
+            start_date = date.fromisoformat(str(values["start_date"]))
+        except Exception:
+            start_date = first_day
+        if start_date < first_day or start_date > last_day:
+            start_date = first_day
+
+        return {"portfolio_id": portfolio_id, "asset_type": asset_type, "start_date": start_date}
+
+    return (check_values,)
+
+
+@app.cell
 def _(mo):
     mo.md("""
     # Club Portfolio Tracker
 
-    Pick a portfolio, an asset type and a start date to see what the portfolio holds and how its value changed over time.
+    Ask a question in plain words or choose by hand to see what a portfolio holds and how its value changed over time.
     """)
     return
 
@@ -105,33 +216,94 @@ def _(con, date, mo):
     date_picker = mo.ui.date(start=date(2025, 10, 31), stop=date(2026, 10, 30),
                              value=date(2025, 10, 31), label="Start date")
 
-    # hstack puts the three inputs in one row.
-    mo.hstack([portfolio_dropdown, type_dropdown, date_picker], justify="start", gap=2)
-    return date_picker, portfolio_dropdown, type_dropdown
+    # The text box for the question. A form only passes the text on when the Ask button is clicked.
+    question_form = mo.ui.text(
+        placeholder="how did portfolio 13 do in crypto since September?",
+        label="Your question",
+        full_width=True,
+    ).form(submit_button_label="Ask")
+
+    # The choice between the two ways to use the page.
+    mode = mo.ui.radio(options=["Ask a question", "Choose by hand"], value="Ask a question", inline=True)
+    mode
+    return date_picker, mode, portfolio_dropdown, question_form, type_dropdown
 
 
 @app.cell
-def _(date_picker, portfolio_dropdown, type_dropdown):
-    # The three values every later cell uses.
-    portfolio_id = portfolio_dropdown.value
-    asset_type = type_dropdown.value
-    start_date = date_picker.value
-    return asset_type, portfolio_id, start_date
-
-
-@app.cell
-def _(asset_type, mo, portfolio_id, start_date):
-    if asset_type == "all":
-        type_text = "all asset types"
+def _(date_picker, mo, mode, portfolio_dropdown, question_form, type_dropdown):
+    # Show the question box or the three inputs, depending on the choice above.
+    if mode.value == "Ask a question":
+        inputs = question_form
     else:
-        type_text = asset_type + " only"
+        # hstack puts the three inputs in one row.
+        inputs = mo.hstack([portfolio_dropdown, type_dropdown, date_picker], justify="start", gap=2)
 
-    mo.md("Showing portfolio " + str(portfolio_id) + ", " + type_text + ", from " + str(start_date))
+    inputs
+    return
+
+
+@app.cell
+def _(question_form, read_question):
+    # Call the model only when a question was sent with the Ask button and the box was not empty.
+    # This cell runs again only when the button is clicked, so typing never calls the model.
+    question = question_form.value
+    asked = question is not None and question.strip() != ""
+
+    model_answer = None
+    if asked:
+        # Cut the question to 200 characters before sending it.
+        model_answer = read_question(question[:200])
+    return asked, model_answer
+
+
+@app.cell
+def _(asked, check_values, date_picker, mode, model_answer, portfolio_dropdown, type_dropdown):
+    # The three values every later cell uses. They come from the inputs or from the model.
+    # If message is not empty, the page shows the message and no results.
+    portfolio_id = None
+    asset_type = "all"
+    start_date = None
+    message = ""
+
+    if mode.value == "Choose by hand":
+        portfolio_id = portfolio_dropdown.value
+        asset_type = type_dropdown.value
+        start_date = date_picker.value
+    elif not asked:
+        message = "Type a question and click Ask."
+    elif model_answer is None:
+        message = "The AI step is not working right now. You can switch to Choose by hand."
+    else:
+        checked = check_values(model_answer)
+        if checked["portfolio_id"] is None:
+            message = "Please name a portfolio in your question, by number or by name."
+        else:
+            portfolio_id = checked["portfolio_id"]
+            asset_type = checked["asset_type"]
+            start_date = checked["start_date"]
+    return asset_type, message, portfolio_id, start_date
+
+
+@app.cell
+def _(asset_type, message, mo, portfolio_id, start_date):
+    if message != "":
+        status_line = mo.md(message)
+    else:
+        if asset_type == "all":
+            type_text = "all asset types"
+        else:
+            type_text = asset_type + " only"
+        status_line = mo.md("Showing portfolio " + str(portfolio_id) + ", " + type_text + ", from " + str(start_date))
+
+    status_line
     return
 
 
 @app.cell
 def _(alt, asset_type, get_holdings, get_value_over_time, mo, portfolio_id, start_date):
+    # Stop this cell and show nothing when there is no portfolio. The message above says why.
+    mo.stop(portfolio_id is None)
+
     holdings = get_holdings(portfolio_id, asset_type)
     value_over_time = get_value_over_time(portfolio_id, asset_type, start_date)
 
