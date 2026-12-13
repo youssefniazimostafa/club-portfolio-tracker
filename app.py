@@ -9,6 +9,7 @@ def _():
     import marimo as mo
     import duckdb
     import altair as alt
+    import polars as pl
     import json
     import os
     import requests
@@ -17,7 +18,7 @@ def _():
 
     # Read the .env file so my API key is in os.environ. On Render the key comes from the settings.
     load_dotenv()
-    return alt, date, duckdb, json, mo, os, requests
+    return alt, date, duckdb, json, mo, os, pl, requests
 
 
 @app.cell
@@ -82,6 +83,31 @@ def _(con):
         return con.execute(sql, [portfolio_id, asset_type, asset_type, start_date]).pl()
 
     return (get_value_over_time,)
+
+
+@app.cell
+def _(con):
+    def get_money_put_in(portfolio_id, asset_type, start_date):
+        # The money put into the portfolio up to each date from start_date on.
+        # A buy adds quantity times price and a sell takes it away again.
+        # It uses the same dates as get_value_over_time, so the two lines match day by day.
+        sql = """
+            SELECT d.price_date,
+                   ROUND(SUM(CASE WHEN t.side = 'buy' THEN t.quantity * t.price_per_unit
+                                  ELSE -t.quantity * t.price_per_unit END), 2) AS money_put_in
+            FROM trades t
+            JOIN assets a ON a.asset_id = t.asset_id
+            JOIN (SELECT price_date FROM prices WHERE asset_id = 11) d
+                 ON d.price_date >= t.trade_date
+            WHERE t.portfolio_id = ?
+              AND (? = 'all' OR a.type = ?)
+              AND d.price_date >= ?
+            GROUP BY d.price_date
+            ORDER BY d.price_date
+        """
+        return con.execute(sql, [portfolio_id, asset_type, asset_type, start_date]).pl()
+
+    return (get_money_put_in,)
 
 
 @app.cell
@@ -345,16 +371,35 @@ def _(asset_type, message, mo, portfolio_id, start_date):
 
 
 @app.cell
-def _(alt, asset_type, get_holdings, get_value_over_time, mo, portfolio_id, start_date):
+def _(alt, asset_type, get_holdings, get_money_put_in, get_value_over_time, mo, pl, portfolio_id, start_date):
     # Stop this cell and show nothing when there is no portfolio. The message above says why.
     mo.stop(portfolio_id is None)
 
     holdings = get_holdings(portfolio_id, asset_type)
     value_over_time = get_value_over_time(portfolio_id, asset_type, start_date)
+    money_put_in = get_money_put_in(portfolio_id, asset_type, start_date)
+
+    def show_units(units):
+        # Writes units with up to 4 decimals and drops the zeros at the end, so 13.0000 shows as 13.
+        return format(units, ",.4f").rstrip("0").rstrip(".")
 
     if len(holdings) == 0:
         results = mo.md("This portfolio has no holdings for this choice.")
     else:
+        # Add up the totals from the holdings table. Find the assets with negative units held too.
+        total_value = 0
+        total_gain = 0
+        negative_assets = []
+        for _row in holdings.iter_rows(named=True):
+            total_value = total_value + _row["units_held"] * _row["current_price"]
+            total_gain = total_gain + _row["gain_loss"]
+            if _row["units_held"] < 0:
+                negative_assets.append(_row["asset_name"])
+
+        # The format ,.2f writes a number with commas and two decimals.
+        totals_line = mo.md("What the portfolio holds is worth " + format(total_value, ",.2f") + " dollars. "
+                            "The total gain or loss on these holdings is " + format(total_gain, ",.2f") + " dollars.")
+
         # Give the columns names a club member can read.
         table = holdings.rename({
             "asset_name": "Asset",
@@ -365,31 +410,58 @@ def _(alt, asset_type, get_holdings, get_value_over_time, mo, portfolio_id, star
             "gain_loss": "Gain or loss",
         })
 
-        # zero=False lets the y axis start near the lowest value, so the line is not flat.
-        chart = alt.Chart(value_over_time).mark_line().encode(
+        # The table shows no data types, no row selection and no pages.
+        # format_mapping says how to write the numbers in each column.
+        table_view = mo.ui.table(
+            table,
+            selection=None,
+            show_data_types=False,
+            show_column_summaries=False,
+            pagination=False,
+            format_mapping={
+                "Units held": show_units,
+                "Average price paid": "{:,.2f}",
+                "Current price": "{:,.2f}",
+                "Gain or loss": "{:,.2f}",
+            },
+        )
+
+        # Put the two lines into one table with a column that names the line.
+        # altair draws one line for each name in that column.
+        line_rows = []
+        for _row in value_over_time.iter_rows(named=True):
+            line_rows.append({"price_date": _row["price_date"], "line": "Value", "amount": _row["total_value"]})
+        for _row in money_put_in.iter_rows(named=True):
+            line_rows.append({"price_date": _row["price_date"], "line": "Money put in", "amount": _row["money_put_in"]})
+        lines = pl.DataFrame(line_rows)
+
+        # zero=False lets the y axis start near the lowest value, so the lines are not flat.
+        # width="container" makes the chart as wide as the page.
+        chart = alt.Chart(lines).mark_line().encode(
             x=alt.X("price_date:T", title="Date"),
-            y=alt.Y("total_value:Q", title="Total value ($)", scale=alt.Scale(zero=False)),
+            y=alt.Y("amount:Q", title="Dollars", scale=alt.Scale(zero=False)),
+            color=alt.Color("line:N", title="Line", sort=["Value", "Money put in"]),
             tooltip=[
                 alt.Tooltip("price_date:T", title="Date"),
-                alt.Tooltip("total_value:Q", title="Value ($)", format=",.2f"),
+                alt.Tooltip("line:N", title="Line"),
+                alt.Tooltip("amount:Q", title="Dollars", format=",.2f"),
             ],
-        ).properties(title="Value of the portfolio over time")
+        ).properties(title="Value of the portfolio and money put in", width="container", height=300)
 
-        # Find the assets with negative units held.
-        negative_assets = []
-        for _row in holdings.iter_rows(named=True):
-            if _row["units_held"] < 0:
-                negative_assets.append(_row["asset_name"])
+        chart_note = mo.md("How to read the chart. A jump in both lines at the same time is a new purchase. "
+                           "The gap between the two lines is what the portfolio gained or lost.")
 
-        # The table and the chart sit side by side.
-        parts = [mo.hstack([mo.ui.table(table, selection=None), chart], widths="equal")]
+        parts = [totals_line, table_view]
 
         if len(negative_assets) > 0:
             warning = ("Warning. This portfolio shows negative units of " + " and ".join(negative_assets)
                        + ". It sold more of them than it owned, which is a mistake in the club's records.")
             parts.append(mo.callout(warning, kind="warn"))
 
-        # vstack puts the warning under the table and chart.
+        parts.append(chart)
+        parts.append(chart_note)
+
+        # vstack puts the parts one under the other. The chart sits under the table at full width.
         results = mo.vstack(parts)
 
     results
