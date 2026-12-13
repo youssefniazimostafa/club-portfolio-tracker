@@ -10,6 +10,8 @@
 
 Source: https://finance.yahoo.com, downloaded on 2026-12-12.
 
+The trade prices were set to the real closing price on the trade date when the database is built, so that gains and losses are measured against real prices.
+
 **Tables and how they connect.** The answer comes from `trades`, `assets` and `prices`. `trades` connects to `assets` through `asset_id`, and `prices` connects to `assets` through `asset_id`. One query joins `trades` and `assets` to find what a portfolio holds, and another joins that with `prices` to find what it is worth on each day.
 
 **The AI step.** A model reads the sentence the user typed and pulls out the portfolio, the asset type and the start date. Those values go into the SQL query as parameters with `?`. The product needs this step because a club member does not know the IDs or column names in the database. They just want to ask a question in normal words.

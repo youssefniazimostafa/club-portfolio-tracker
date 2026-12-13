@@ -107,6 +107,21 @@ def _(duckdb, mo):
 
         _con.sql(f"INSERT INTO prices SELECT * FROM read_parquet('{data / 'prices.parquet'}')")
 
+        # The trades were generated around made-up prices, so I move them onto the real prices.
+        # Each trade gets the real close of its asset on the trade date. If there is no price
+        # on that date (a weekend or a market holiday), it gets the most recent close before it.
+        _con.sql("""
+            UPDATE trades
+            SET price_per_unit = (
+                SELECT p.close
+                FROM prices p
+                WHERE p.asset_id = trades.asset_id
+                  AND p.price_date <= trades.trade_date
+                ORDER BY p.price_date DESC
+                LIMIT 1
+            )
+        """)
+
         _con.sql("""
             CREATE VIEW holdings AS
             SELECT t.portfolio_id, p.name AS portfolio_name, t.asset_id, a.name AS asset_name,
