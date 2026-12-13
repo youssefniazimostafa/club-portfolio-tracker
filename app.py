@@ -190,6 +190,51 @@ def _(con, date):
 
 
 @app.cell
+def _(con):
+    def check_total_value(portfolio_id, asset_type):
+        # Computes the total value of the portfolio on the latest date a second time.
+        # The queries only read plain rows. Python does all the math.
+        trade_rows = con.execute("SELECT asset_id, side, quantity FROM trades WHERE portfolio_id = ?",
+                                 [portfolio_id]).fetchall()
+        asset_rows = con.execute("SELECT asset_id, type FROM assets").fetchall()
+        # The newest date comes first, so the first row is the latest date.
+        last_date = con.execute("SELECT price_date FROM prices ORDER BY price_date DESC LIMIT 1").fetchone()[0]
+        price_rows = con.execute("SELECT asset_id, close FROM prices WHERE price_date = ?", [last_date]).fetchall()
+
+        # The type of each asset, by asset id.
+        type_of = {}
+        for asset_id, kind in asset_rows:
+            type_of[asset_id] = kind
+
+        # The close of each asset on the latest date, by asset id.
+        close_of = {}
+        for asset_id, close in price_rows:
+            close_of[asset_id] = close
+
+        # Add up the units held of each asset. A buy adds and a sell subtracts.
+        units = {}
+        for asset_id, side, quantity in trade_rows:
+            if asset_id not in units:
+                units[asset_id] = 0
+            if side == "buy":
+                units[asset_id] = units[asset_id] + quantity
+            else:
+                units[asset_id] = units[asset_id] - quantity
+
+        # Multiply the units of each asset by its close and add them up.
+        total = 0
+        for asset_id in units:
+            # Skip assets that do not match the chosen asset type.
+            if asset_type != "all" and type_of[asset_id] != asset_type:
+                continue
+            total = total + units[asset_id] * close_of[asset_id]
+
+        return round(total, 2)
+
+    return (check_total_value,)
+
+
+@app.cell
 def _(mo):
     mo.md("""
     # Club Portfolio Tracker
@@ -348,7 +393,7 @@ def _(alt, asset_type, get_holdings, get_value_over_time, mo, portfolio_id, star
         results = mo.vstack(parts)
 
     results
-    return
+    return holdings, value_over_time
 
 
 @app.cell
@@ -358,6 +403,36 @@ def _(con, mo):
 
     mo.md("The prices are real daily closing prices from [Yahoo Finance](https://finance.yahoo.com), downloaded with yfinance. "
           "The current price is the close on " + str(latest_date) + ", the latest date in the data.")
+    return
+
+
+@app.cell
+def _(asset_type, check_total_value, holdings, mo, portfolio_id, value_over_time):
+    # Show the check only when there are results on the page.
+    mo.stop(len(holdings) == 0)
+
+    # The SQL number is the last row of the value over time query.
+    check_date = value_over_time["price_date"][-1]
+    sql_total = value_over_time["total_value"][-1]
+    python_total = check_total_value(portfolio_id, asset_type)
+
+    # I count the numbers as equal when they are less than one cent apart,
+    # because SQL and Python can add the same decimals in a different order.
+    if abs(sql_total - python_total) < 0.01:
+        verdict = mo.md("The two numbers agree.")
+    else:
+        verdict = mo.callout("The two numbers do NOT agree. Something is wrong, so do not trust the numbers on this page.",
+                             kind="danger")
+
+    # The format ,.2f writes a number with commas and two decimals.
+    mo.vstack([
+        mo.md("### Checking the numbers\n\n"
+              "I computed the total value of the portfolio on " + str(check_date) + " a second time. "
+              "A Python loop did the math instead of SQL.\n\n"
+              "The SQL query gives " + format(sql_total, ",.2f") + " dollars.\n\n"
+              "The Python loop gives " + format(python_total, ",.2f") + " dollars."),
+        verdict,
+    ])
     return
 
 
