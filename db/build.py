@@ -91,9 +91,21 @@ def _(duckdb, mo):
             )
         """)
 
+        # Real closing prices from Yahoo Finance, downloaded by load_prices.py.
+        _con.sql("""
+            CREATE TABLE prices (
+                asset_id INTEGER REFERENCES assets (asset_id),
+                price_date DATE,
+                close DOUBLE NOT NULL CHECK (close > 0),
+                PRIMARY KEY (asset_id, price_date)
+            )
+        """)
+
         # Load in the same order so every foreign key finds its parent row.
         for _table in ["members", "assets", "portfolios", "asset_tickers", "closing_prices", "trades"]:
             _con.sql(f"INSERT INTO {_table} SELECT * FROM read_csv('{data / _table}.csv')")
+
+        _con.sql(f"INSERT INTO prices SELECT * FROM read_parquet('{data / 'prices.parquet'}')")
 
         _con.sql("""
             CREATE VIEW holdings AS

@@ -9,4 +9,5 @@ dependencies = [
     "marimo[recommended]",
     "python-dotenv",
     "requests",
+    "yfinance>=1.8.0",
 ]
