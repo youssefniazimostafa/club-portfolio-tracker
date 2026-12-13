@@ -111,6 +111,34 @@ def _(con):
 
 
 @app.cell
+def _(con):
+    def get_portfolio_ranking(asset_type):
+        # One row for every portfolio that has trades, with the biggest overall gain first.
+        # The value uses the close on the latest date. The money put in uses the trade prices.
+        sql = """
+            SELECT po.portfolio_id,
+                   po.name AS portfolio_name,
+                   ROUND(SUM(CASE WHEN t.side = 'buy' THEN t.quantity ELSE -t.quantity END * p.close), 2) AS total_value,
+                   ROUND(SUM(CASE WHEN t.side = 'buy' THEN t.quantity * t.price_per_unit
+                                  ELSE -t.quantity * t.price_per_unit END), 2) AS money_put_in,
+                   ROUND(ROUND(SUM(CASE WHEN t.side = 'buy' THEN t.quantity ELSE -t.quantity END * p.close), 2)
+                         - ROUND(SUM(CASE WHEN t.side = 'buy' THEN t.quantity * t.price_per_unit
+                                          ELSE -t.quantity * t.price_per_unit END), 2), 2) AS overall_gain
+            FROM trades t
+            JOIN portfolios po ON po.portfolio_id = t.portfolio_id
+            JOIN assets a ON a.asset_id = t.asset_id
+            JOIN prices p ON p.asset_id = t.asset_id
+                         AND p.price_date = (SELECT MAX(price_date) FROM prices)
+            WHERE (? = 'all' OR a.type = ?)
+            GROUP BY po.portfolio_id, po.name
+            ORDER BY overall_gain DESC
+        """
+        return con.execute(sql, [asset_type, asset_type]).pl()
+
+    return (get_portfolio_ranking,)
+
+
+@app.cell
 def _(con, json, os, requests):
     def build_instructions():
         # The instructions for the model. They include the list of portfolios from the database.
@@ -262,6 +290,20 @@ def _(con):
 
 @app.cell
 def _(mo):
+    def make_table(column_names, rows):
+        # Builds a plain table for the page. Every row is a list of texts.
+        # In markdown a table is lines of cells with | between them, and a line of --- under the names.
+        lines = ["| " + " | ".join(column_names) + " |"]
+        lines.append("|" + " --- |" * len(column_names))
+        for row in rows:
+            lines.append("| " + " | ".join(row) + " |")
+        return mo.md("\n".join(lines))
+
+    return (make_table,)
+
+
+@app.cell
+def _(mo):
     mo.md("""
     # Club Portfolio Tracker
 
@@ -274,12 +316,13 @@ def _(mo):
 def _(con, date, mo):
     # Fill the portfolio dropdown from the portfolios table.
     # The dict maps the label the user sees to the portfolio id.
-    portfolio_options = {}
+    # The first option stands for all portfolios. It gets 0 because no portfolio has the id 0.
+    portfolio_options = {"All portfolios": 0}
     for _id, _name in con.execute("SELECT portfolio_id, name FROM portfolios ORDER BY portfolio_id").fetchall():
         portfolio_options[str(_id) + ". " + _name] = _id
 
-    # The dropdown starts on the first label, which is portfolio 1.
-    first_label = list(portfolio_options.keys())[0]
+    # The dropdown starts on the second label, which is portfolio 1.
+    first_label = list(portfolio_options.keys())[1]
     portfolio_dropdown = mo.ui.dropdown(options=portfolio_options, value=first_label, label="Portfolio")
 
     type_dropdown = mo.ui.dropdown(options=["all", "stock", "etf", "crypto"], value="all", label="Asset type")
@@ -289,7 +332,7 @@ def _(con, date, mo):
 
     # The text box for the question. A form only passes the text on when the Ask button is clicked.
     question_form = mo.ui.text(
-        placeholder="how did portfolio 13 do in crypto since September?",
+        placeholder="how did portfolio 7 do in stocks since January?",
         label="Your question",
         full_width=True,
     ).form(submit_button_label="Ask")
@@ -331,39 +374,60 @@ def _(question_form, read_question):
 def _(asked, check_values, date_picker, mode, model_answer, portfolio_dropdown, type_dropdown):
     # The three values every later cell uses. They come from the inputs or from the model.
     # If message is not empty, the page shows the message and no results.
+    # If show_ranking is True, the page shows all portfolios ranked and not one portfolio.
     portfolio_id = None
     asset_type = "all"
     start_date = None
     message = ""
+    show_ranking = False
 
     if mode.value == "Choose by hand":
-        portfolio_id = portfolio_dropdown.value
         asset_type = type_dropdown.value
         start_date = date_picker.value
+        if portfolio_dropdown.value == 0:
+            show_ranking = True
+        else:
+            portfolio_id = portfolio_dropdown.value
     elif not asked:
         message = "Type a question and click Ask."
     elif model_answer is None:
         message = "The AI step is not working right now. You can switch to Choose by hand."
     else:
         checked = check_values(model_answer)
+        asset_type = checked["asset_type"]
+        start_date = checked["start_date"]
         if checked["portfolio_id"] is None:
-            message = "Please name a portfolio in your question, by number or by name."
+            # The question named no portfolio, so the page shows the ranking.
+            show_ranking = True
         else:
             portfolio_id = checked["portfolio_id"]
-            asset_type = checked["asset_type"]
-            start_date = checked["start_date"]
-    return asset_type, message, portfolio_id, start_date
+    return asset_type, message, portfolio_id, show_ranking, start_date
 
 
 @app.cell
-def _(asset_type, message, mo, portfolio_id, start_date):
+def _(asset_type, con, message, mo, mode, portfolio_id, show_ranking, start_date):
+    if asset_type == "all":
+        type_text = "all asset types"
+    else:
+        type_text = asset_type + " only"
+
     if message != "":
         status_line = mo.md(message)
-    else:
-        if asset_type == "all":
-            type_text = "all asset types"
+    elif show_ranking:
+        # Take the period of the ranking from the data.
+        first_trade_date = con.execute("SELECT MIN(trade_date) FROM trades").fetchone()[0]
+        last_price_date = con.execute("SELECT MAX(price_date) FROM prices").fetchone()[0]
+        period_text = ("The ranking covers the whole period of the data, from the first trade on " + str(first_trade_date)
+                       + " to the latest price on " + str(last_price_date) + ". The start date does not change it.")
+
+        if mode.value == "Ask a question":
+            status_line = mo.md("I could not find one portfolio in your question, so this is every portfolio ranked by "
+                                "its overall gain or loss, " + type_text + ". Name a portfolio by number or by name "
+                                "to see its holdings. " + period_text)
         else:
-            type_text = asset_type + " only"
+            status_line = mo.md("Showing every portfolio ranked by its overall gain or loss, " + type_text + ". "
+                                + period_text)
+    else:
         status_line = mo.md("Showing portfolio " + str(portfolio_id) + ", " + type_text + ", from " + str(start_date))
 
     status_line
@@ -371,7 +435,29 @@ def _(asset_type, message, mo, portfolio_id, start_date):
 
 
 @app.cell
-def _(alt, asset_type, get_holdings, get_money_put_in, get_value_over_time, mo, pl, portfolio_id, start_date):
+def _(asset_type, get_portfolio_ranking, make_table, mo, show_ranking):
+    # Show the ranking only when no single portfolio was chosen.
+    mo.stop(not show_ranking)
+
+    ranking = get_portfolio_ranking(asset_type)
+
+    # Write every row as texts for the table. The format ,.2f writes a number with commas and two decimals.
+    ranking_rows = []
+    for _row in ranking.iter_rows(named=True):
+        ranking_rows.append([
+            str(_row["portfolio_id"]),
+            _row["portfolio_name"],
+            format(_row["total_value"], ",.2f"),
+            format(_row["money_put_in"], ",.2f"),
+            format(_row["overall_gain"], ",.2f"),
+        ])
+
+    make_table(["Portfolio", "Name", "Value", "Money put in", "Overall gain or loss"], ranking_rows)
+    return
+
+
+@app.cell
+def _(alt, asset_type, get_holdings, get_money_put_in, get_value_over_time, make_table, mo, pl, portfolio_id, start_date):
     # Stop this cell and show nothing when there is no portfolio. The message above says why.
     mo.stop(portfolio_id is None)
 
@@ -406,31 +492,22 @@ def _(alt, asset_type, get_holdings, get_money_put_in, get_value_over_time, mo, 
         table_note = mo.md("The Gain or loss column only looks at what the portfolio still holds. "
                            "Its total can differ from the overall gain or loss, which also counts what was sold.")
 
-        # Give the columns names a club member can read.
-        table = holdings.rename({
-            "asset_name": "Asset",
-            "asset_type": "Type",
-            "units_held": "Units held",
-            "avg_price_paid": "Average price paid",
-            "current_price": "Current price",
-            "gain_loss": "Gain or loss",
-        })
+        # Write every row of the holdings as texts for the table.
+        holding_rows = []
+        for _row in holdings.iter_rows(named=True):
+            holding_rows.append([
+                _row["asset_name"],
+                _row["asset_type"],
+                show_units(_row["units_held"]),
+                format(_row["avg_price_paid"], ",.2f"),
+                format(_row["current_price"], ",.2f"),
+                format(_row["gain_loss"], ",.2f"),
+            ])
 
-        # The table shows no data types, no row selection and no pages.
-        # format_mapping says how to write the numbers in each column.
-        table_view = mo.ui.table(
-            table,
-            selection=None,
-            show_data_types=False,
-            show_column_summaries=False,
-            pagination=False,
-            format_mapping={
-                "Units held": show_units,
-                "Average price paid": "{:,.2f}",
-                "Current price": "{:,.2f}",
-                "Gain or loss": "{:,.2f}",
-            },
-        )
+        # The table gets column names a club member can read.
+        # It is a plain table, so nothing in it can be selected.
+        table_view = make_table(["Asset", "Type", "Units held", "Average price paid", "Current price", "Gain or loss"],
+                                holding_rows)
 
         # Put the two lines into one table with a column that names the line.
         # altair draws one line for each name in that column.
@@ -460,8 +537,13 @@ def _(alt, asset_type, get_holdings, get_money_put_in, get_value_over_time, mo, 
         parts = [totals_line, table_view, table_note]
 
         if len(negative_assets) > 0:
+            # Say "it" for one asset and "them" for more than one.
+            if len(negative_assets) == 1:
+                more_text = "more of it"
+            else:
+                more_text = "more of them"
             warning = ("Warning. This portfolio shows negative units of " + " and ".join(negative_assets)
-                       + ". It sold more of them than it owned, which is a mistake in the club's records.")
+                       + ". It sold " + more_text + " than it owned, which is a mistake in the club's records.")
             parts.append(mo.callout(warning, kind="warn"))
 
         parts.append(chart)

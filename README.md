@@ -4,7 +4,7 @@
 
 **Who will use it.** The product is for a member of the Babson Investment Club who wants to check how a portfolio is doing without writing SQL. The person outside the course who will try it is Alexandru Jambori, a friend who invests in stocks.
 
-**What they type and what they see.** The user types a question in plain words, for example "how did portfolio 13 do in crypto since September?". They can also choose the portfolio, the asset type and the start date by hand. They see a table of the holdings in that portfolio, with how many units it holds, the average price paid, the current price and the gain or loss. Under the table there is a line chart of the value of the portfolio and the money put in over time, and a short sentence under the results that says where the prices come from.
+**What they type and what they see.** The user types a question in plain words, for example "how did portfolio 7 do in stocks since January?". They can also choose the portfolio, the asset type and the start date by hand. A question that names no portfolio shows all portfolios ranked by their overall gain or loss. They see a table of the holdings in that portfolio, with how many units it holds, the average price paid, the current price and the gain or loss. Under the table there is a line chart of the value of the portfolio and the money put in over time, and a short sentence under the results that says where the prices come from.
 
 **Real data.** The `prices` table holds real daily closing prices for every asset in the `assets` table (stocks, ETFs and crypto). A Python script, `db/load_prices.py`, downloads them with the `yfinance` library from Yahoo Finance (https://finance.yahoo.com) and saves them as a Parquet file in `db/data/`. The other tables keep the data that `make_data.py` generated.
 
@@ -39,13 +39,25 @@ The first command builds the database. It prints one line that starts with "Cons
 
 The AI step needs the `OPENROUTER_API_KEY` in a `.env` file. Copy `.env.example` to `.env` and put the key after the equals sign.
 
-If you are a club member, type a question about one portfolio in plain words and click Ask. An example is "how did portfolio 13 do in crypto since September?". The page shows what it understood, then a table of what the portfolio holds and a chart of its value and the money put in. If the AI step does not work, switch to "Choose by hand" and pick the portfolio, the asset type and the start date yourself.
+If you are a club member, type a question about one portfolio in plain words and click Ask. An example is "how did portfolio 7 do in stocks since January?". The page shows what it understood, then a table of what the portfolio holds and a chart of its value and the money put in. If the AI step does not work, switch to "Choose by hand" and pick the portfolio, the asset type and the start date yourself. If the page shows an error, reloading it once usually fixes it.
 
 Walkthrough video: TODO.
 
 ## The person who tried it
 
-TODO. I will fill this in after Alexandru tries it.
+**Who he is.** Alexandru Jambori is a friend who invests in stocks and keeps his own trackers for his portfolio. He is not in this course.
+
+**What he did with it.** The first time he opened the link, he told me he got an error every time he tried to use it. A few minutes later it worked, and I had not changed anything. I had pushed commit [ec9783e](https://github.com/youssefniazimostafa/club-portfolio-tracker/commit/ec9783e) shortly before, and every push makes Render deploy the page again. I think this was the cause, but I did not confirm it.
+
+The first thing he typed was "How did portfolio 1 do". He also clicked "Choose by hand" and went through all the portfolios to see what was there. He said nothing on the page was confusing and no number looked wrong. He understood the two lines on the chart without help, and he said he liked the charts.
+
+**What he asked.** He asked "what is the best performing portfolio". The page returned no values and asked him to name a portfolio. The one thing he would change is that he should not have to name a portfolio number. He wants to ask about the club overall, for example "whats the best performing portfolio ytd". He would not use it himself, because he has his own trackers and knows what is in his portfolio. He said he can see it being useful to somebody who knows less about investing.
+
+**What I changed after.** I added a ranking of all portfolios. A question that names no portfolio now shows every portfolio ranked by its overall gain or loss. "Choose by hand" has a new first option "All portfolios" that shows the same table. The query is in [this cell](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L113-L138).
+
+I tested his question "what is the best performing portfolio" again. The model found no portfolio, so the page now shows the ranking. Portfolio 16 is first, with an overall gain of 11,510.72 dollars. His other question, "whats the best performing portfolio ytd", did not work in my test. The model call failed, so the page said that the AI step is not working. I have not found out why.
+
+I also made three small changes. The example question is now "how did portfolio 7 do in stocks since January?", because the old example was the portfolio with the planted mistakes. The warning for negative units now says "more of it" when it names one asset. The words "No selection" no longer show under the table.
 
 ## How I know these numbers are right
 
@@ -57,7 +69,7 @@ Then `check_total_value` gets the same number again without letting SQL do the m
 
 The page shows both numbers under "Checking the numbers" and says if they agree. For portfolio 13 with all asset types, both ways give 80,957.82 dollars.
 
-The function is in [this cell](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L218-L260). The cell that shows the check on the page is [here](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L487-L514).
+The function is in [this cell](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L246-L288). The cell that shows the check on the page is [here](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L569-L596).
 
 ## My SQL join and my AI step
 
@@ -101,11 +113,11 @@ The user gets one row for each asset the portfolio still holds, with the units h
 
 The model answers with JSON that has three keys, which are `portfolio_id`, `asset_type` and `start_date`. For "how did portfolio 13 do in crypto since September?" it gave portfolio 13, crypto and 2026-09-01. If the request fails or the answer is not valid JSON, the function returns None and the page tells the user to switch to "Choose by hand".
 
-`check_values` does not trust the answer of the model. The portfolio id must be a whole number that exists in the `portfolios` table. If it is not, the page asks the user to name a portfolio. The asset type must be stock, etf, crypto or all, or it becomes all. The start date must be a real date from 2025-10-31 to 2026-10-30, or it becomes 2025-10-31. Only after this check do the values go into the SQL, with `?`.
+`check_values` does not trust the answer of the model. The portfolio id must be a whole number that exists in the `portfolios` table. If it is not, the page shows the ranking of all portfolios. The asset type must be stock, etf, crypto or all, or it becomes all. The start date must be a real date from 2025-10-31 to 2026-10-30, or it becomes 2025-10-31. Only after this check do the values go into the SQL, with `?`.
 
 The product needs this step because a club member does not know the column names or how to write SQL. With it they can ask in normal words and still get an answer from the real tables. The key is read from the environment and is never written in the code.
 
-`read_question` is in [this cell](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L113-L180) and `check_values` is in [this cell](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L183-L215).
+`read_question` is in [this cell](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L141-L208) and `check_values` is in [this cell](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L211-L243).
 
 ## The verification question
 
@@ -115,7 +127,7 @@ The product needs this step because a club member does not know the column names
 
 **What I changed.** The limit was changed to 500. The same sentence then gave portfolio 7, stock and 2026-01-01.
 
-The change is at [these lines](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L156-L158) and it is part of commit [2ceb8af](https://github.com/youssefniazimostafa/club-portfolio-tracker/commit/2ceb8af). The problem was found while testing, before that commit, so the history only shows the version with 500.
+The change is at [these lines](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L184-L186) and it is part of commit [2ceb8af](https://github.com/youssefniazimostafa/club-portfolio-tracker/commit/2ceb8af). The problem was found while testing, before that commit, so the history only shows the version with 500.
 
 ## Going further
 
@@ -123,11 +135,14 @@ The change is at [these lines](https://github.com/youssefniazimostafa/club-portf
 
 **Moving the trade prices onto the real prices.** The trades were generated around made up prices. When I loaded the real prices, the trade prices were far from them. The Bitcoin trades, for example, were at about half the real price. So `db/build.py` now sets the price of each trade to the real close on the trade date. 14 of the 352 trades fall on a weekend or a market holiday, and they get the most recent close before that day. This is in commit [74adcb9](https://github.com/youssefniazimostafa/club-portfolio-tracker/commit/74adcb9), at [these lines](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/db/build.py#L110-L123).
 
-**The warning for negative units.** Portfolio 13 sold more Ethereum and more Johnson & Johnson than it owned. I planted these two mistakes in the generated data. The page shows a warning under the table that names the assets, so the user knows the negative units are a mistake in the records of the club. The code is at [these lines](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L462-L465).
+**The warning for negative units.** Portfolio 13 sold more Ethereum and more Johnson & Johnson than it owned. I planted these two mistakes in the generated data. The page shows a warning under the table that names the assets, so the user knows the negative units are a mistake in the records of the club. The code is at [these lines](https://github.com/youssefniazimostafa/club-portfolio-tracker/blob/main/app.py#L539-L547).
 
 **What is still not perfect.**
 
 - Fees are not counted in any number on the page.
 - The page warns about negative units but still counts them, so the value of portfolio 13 is a little too low.
-- The AI step can only read one portfolio, one asset type and one start date. It cannot answer a question about a sector or about the whole club.
+- A question with no portfolio now shows the ranking, but the page still cannot answer a question about a sector.
+- The ranking is in dollars and not in percent, so a bigger portfolio can rank higher.
+- The ranking covers the whole period of the data and does not use a date from the question.
+- The question "whats the best performing portfolio ytd" failed in my test, and I have not found out why.
 - The prices stop on 2026-10-30. The page does not download new ones.
